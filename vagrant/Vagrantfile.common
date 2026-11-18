@@ -1,0 +1,214 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Shared part of the Vagrantfiles in vagrant/<series>/<dist>/. Each of them
+# loads this file and calls ceph_cluster with its series and distribution:
+# mon, OSD and service node VMs (mon1.., osd1.., svc1..) with the ceph-apt
+# repository of the series, and, once the last VM is up, a new Ceph cluster on
+# them (scripts/assemble-cluster.sh).
+# Settings are environment variables, see README.md.
+
+# Vagrant Cloud boxes per distribution. There is no box for Debian 14, so
+# forky starts from Debian 13 and is upgraded by scripts/provision-node.sh.
+CEPH_APT_BOXES = {
+  "bookworm" => "cloud-image/debian-12",
+  "trixie"   => "cloud-image/debian-13",
+  "forky"    => "cloud-image/debian-13",
+  "jammy"    => "cloud-image/ubuntu-22.04",
+  "noble"    => "cloud-image/ubuntu-24.04",
+  "resolute" => "cloud-image/ubuntu-26.04",
+}.freeze unless defined?(CEPH_APT_BOXES)
+CEPH_APT_SERIES = %w[squid/19.2 tentacle/20.2 umbrella/21.2].freeze unless defined?(CEPH_APT_SERIES)
+
+require "fileutils"
+require "json"
+
+# The settings that make up a cluster's layout. "vagrant up" saves them in
+# .vagrant/ceph-apt-layout.json, and later vagrant commands (ssh, destroy, ...)
+# fall back to them, so that they see the same machines without the variables.
+CEPH_APT_LAYOUT_KEYS = %w[
+  NUM_MON_NODES NUM_OSD_NODES NUM_SVC_NODES NUM_OSD_DISKS OSD_DISK_SIZE OSD_DMCRYPT
+  MON_MEMORY OSD_MEMORY SVC_MEMORY NODE_CPUS SVC_CEPHFS SVC_MDS_COUNT SVC_MDS_ACTIVE CEPH_VERSION
+].freeze unless defined?(CEPH_APT_LAYOUT_KEYS)
+
+# ceph_apt_setting <name> <default>: the environment variable, else the saved
+# layout, else the default. Records the value and where it came from.
+def ceph_apt_setting(name, default)
+  value = if ENV.key?(name) then ENV[name]
+          elsif $ceph_apt_saved.key?(name) then $ceph_apt_from_layout << name; $ceph_apt_saved[name]
+          else default.to_s
+          end
+  $ceph_apt_defaults[name] = default.to_s
+  $ceph_apt_effective[name] = value
+end
+
+def ceph_apt_int(name, default, min: 1)
+  value = ceph_apt_setting(name, default)
+  number = Integer(value, 10) rescue nil
+  abort "ceph-apt: #{name}=#{value} is not a whole number >= #{min}" if number.nil? || number < min
+  number
+end
+
+def ceph_apt_bool(name, default)
+  value = ceph_apt_setting(name, default)
+  return true if %w[1 true yes on].include?(value.strip.downcase)
+  return false if ["0", "false", "no", "off", ""].include?(value.strip.downcase)
+  abort "ceph-apt: #{name}=#{value} is not a boolean (true or false)"
+end
+
+def ceph_cluster(series:, dist:, dir:)
+  series_index = CEPH_APT_SERIES.index(series) or
+    abort "ceph-apt: unknown series #{series}, expected one of #{CEPH_APT_SERIES.join(', ')}"
+  dist_index = CEPH_APT_BOXES.keys.index(dist) or
+    abort "ceph-apt: unknown distribution #{dist}, expected one of #{CEPH_APT_BOXES.keys.join(', ')}"
+  series_name, series_version = series.split("/")
+  base = __dir__
+  command = ARGV.find { |arg| !arg.start_with?("-") }
+
+  layout_file = File.join(dir, ".vagrant", "ceph-apt-layout.json")
+  $ceph_apt_saved = File.exist?(layout_file) ? JSON.parse(File.read(layout_file)) : {}
+  $ceph_apt_from_layout = []
+  $ceph_apt_effective = {}
+  $ceph_apt_defaults = {}
+
+  %w[NUM_NODES NODE_MEMORY].each do |old|
+    next unless ENV.key?(old)
+    abort "ceph-apt: #{old} is no longer used: set NUM_MON_NODES, NUM_OSD_NODES and NUM_SVC_NODES, " \
+          "and MON_MEMORY, OSD_MEMORY and SVC_MEMORY (see README.md)"
+  end
+
+  disks = ceph_apt_int("NUM_OSD_DISKS", 2, min: 0)
+  dmcrypt = ceph_apt_bool("OSD_DMCRYPT", false)
+  disk_size = ceph_apt_int("OSD_DISK_SIZE", 10)
+  cpus = ceph_apt_int("NODE_CPUS", 2)
+  # Roles: mon nodes run a mon and a mgr, OSD nodes carry the disks, service
+  # nodes run the services below (MDS, ...). Each role has its own address
+  # range in the cluster's /24.
+  roles = {
+    "mon" => { count: ceph_apt_int("NUM_MON_NODES", 1), max: 9, ip_base: 10,
+               memory: ceph_apt_int("MON_MEMORY", 3072, min: 1024), disks: 0 },
+    "osd" => { count: ceph_apt_int("NUM_OSD_NODES", 3, min: 0), max: 79, ip_base: 20,
+               memory: ceph_apt_int("OSD_MEMORY", 1024 + 1280 * disks, min: 1024), disks: disks },
+    "svc" => { count: ceph_apt_int("NUM_SVC_NODES", 0, min: 0), max: 49, ip_base: 100,
+               memory: ceph_apt_int("SVC_MEMORY", 2048, min: 1024), disks: 0 },
+  }
+  roles.each do |role, r|
+    abort "ceph-apt: NUM_#{role.upcase}_NODES=#{r[:count]} is too large, at most #{r[:max]}" if r[:count] > r[:max]
+  end
+  # Services on the service nodes; several daemons share a node when there are
+  # more daemons than service nodes.
+  cephfs = ceph_apt_bool("SVC_CEPHFS", false)
+  mds_count = ceph_apt_int("SVC_MDS_COUNT", 2)
+  mds_active = ceph_apt_int("SVC_MDS_ACTIVE", 1)
+  if cephfs
+    abort "ceph-apt: SVC_CEPHFS needs NUM_SVC_NODES >= 1, the MDS daemons run there" if roles["svc"][:count].zero?
+    abort "ceph-apt: SVC_MDS_COUNT=#{mds_count} is too large, at most 20" if mds_count > 20
+    abort "ceph-apt: SVC_MDS_ACTIVE=#{mds_active} is larger than SVC_MDS_COUNT=#{mds_count}" if mds_active > mds_count
+  end
+  ceph_version = ceph_apt_setting("CEPH_VERSION", "")
+  unless ceph_version.empty? || ceph_version.match?(/\A#{Regexp.escape(series_version)}\.\d+\z/)
+    abort "ceph-apt: CEPH_VERSION=#{ceph_version} is not a #{series} point release (e.g. #{series_version}.0)"
+  end
+
+  # One /24 per cluster, so that several of them can run at the same time:
+  # 192.168.160-165 for squid, 170-175 for tentacle, 180-185 for umbrella.
+  # (libvirt's default network is 192.168.122.0/24, vagrant-libvirt's
+  # management network 192.168.121.0/24.)
+  net_prefix = "192.168.#{160 + 10 * series_index + dist_index}"
+  # [name, role, ip], mons first, then OSD nodes, then service nodes
+  machines = roles.flat_map do |role, r|
+    (1..r[:count]).map { |n| ["#{role}#{n}", role, "#{net_prefix}.#{r[:ip_base] + n}"] }
+  end
+  names = ->(role) { machines.select { |m| m[1] == role }.map(&:first).join(" ") }
+  hosts = machines.map { |name, _, ip| "#{ip} #{name}" }
+
+  # Only "vagrant up" saves the layout; a later "vagrant up" with other values
+  # replaces it. Explicit variables always win over the saved layout.
+  if command == "up"
+    FileUtils.mkdir_p(File.dirname(layout_file))
+    File.write(layout_file, JSON.pretty_generate($ceph_apt_effective.slice(*CEPH_APT_LAYOUT_KEYS)) + "\n")
+  end
+  # Tell which saved values differ from the defaults (not for "vagrant ssh",
+  # which assemble-cluster.sh runs many times).
+  changed = $ceph_apt_from_layout.reject { |k| $ceph_apt_saved[k] == $ceph_apt_defaults[k] }
+  if !changed.empty? && %w[up destroy halt reload provision status].include?(command)
+    $stderr.puts "ceph-apt: saved layout: " + changed.map { |k| "#{k}=#{$ceph_apt_saved[k]}" }.join(" ")
+  end
+
+  # Settings for scripts/assemble-cluster.sh. Host scripts of triggers get no
+  # env: of their own, they inherit Vagrant's environment, with the original
+  # value of every variable the user set (Vagrant::Util::Env.with_original_env).
+  # So these names (CEPH_*) differ from the user's settings.
+  ENV["VAGRANT_CWD"] = dir
+  ENV["CEPH_MON_NODES"] = names.("mon")
+  ENV["CEPH_OSD_NODES"] = names.("osd")
+  ENV["CEPH_SVC_NODES"] = names.("svc")
+  ENV["CEPH_HOSTS"] = hosts.join(",")
+  ENV["CEPH_DISKS_PER_NODE"] = disks.to_s
+  ENV["CEPH_OSD_DMCRYPT"] = dmcrypt ? "1" : "0"
+  ENV["CEPH_PUBLIC_NETWORK"] = "#{net_prefix}.0/24"
+  ENV["CEPH_DASHBOARD_USER"] = "admin"
+  ENV["CEPH_DASHBOARD_PASSWORD"] = "admin"
+  ENV["CEPH_SVC_CEPHFS"] = cephfs ? "1" : "0"
+  ENV["CEPH_SVC_MDS_COUNT"] = mds_count.to_s
+  ENV["CEPH_SVC_MDS_ACTIVE"] = mds_active.to_s
+  ENV["CEPH_VERSION"] = ceph_version
+
+  Vagrant.configure("2") do |config|
+    config.vm.box = CEPH_APT_BOXES.fetch(dist)
+    config.vm.synced_folder ".", "/vagrant", disabled: true
+
+    # Once the last machine is destroyed, forget the layout, so that the next
+    # "vagrant up" starts from the defaults again.
+    config.trigger.after :destroy do |trigger|
+      trigger.ruby do |_env, _machine|
+        if File.exist?(layout_file) && Dir.glob(File.join(dir, ".vagrant/machines/*/*/id")).empty?
+          File.delete(layout_file)
+          $stderr.puts "ceph-apt: all machines destroyed, removed #{layout_file}"
+        end
+      end
+    end
+
+    config.vm.provider :libvirt do |lv|
+      # Without a prefix, squid/trixie and tentacle/trixie would both get
+      # domains named trixie_mon1, ...
+      lv.default_prefix = "#{series_name}-#{dist}-"
+      lv.cpus = cpus
+    end
+
+    machines.each_with_index do |(name, role, ip), i|
+      config.vm.define name do |node|
+        node.vm.hostname = name
+        node.vm.network "private_network", ip: ip,
+          libvirt__network_name: "ceph-apt-#{series_name}-#{dist}"
+
+        node.vm.provider :libvirt do |lv|
+          lv.memory = roles[role][:memory]
+          roles[role][:disks].times { lv.storage :file, size: "#{disk_size}G" }
+        end
+
+        node.vm.provision "shell", name: "ceph-apt: prepare the node",
+          path: File.join(base, "scripts/provision-node.sh"),
+          env: {
+            "CEPH_HOSTS" => hosts.join(","),
+            "CEPH_DIST" => dist,
+            "CEPH_APT_SERIES" => series,
+            "CEPH_VERSION" => ceph_version,
+            "SSH_PUB_KEY" => ENV.fetch("SSH_PUB_KEY", ""),
+          }
+
+        # The last VM bootstraps the cluster on all of them; the script waits
+        # for VMs that are still provisioning. CEPH_ASSEMBLE=0 skips it.
+        if i == machines.size - 1 && ENV.fetch("CEPH_ASSEMBLE", "1") != "0"
+          node.trigger.after :up do |trigger|
+            trigger.name = "ceph-apt: bootstrap the cluster"
+            trigger.info = "Bootstrapping Ceph #{series} (#{dist}): " +
+              roles.map { |role, r| "#{r[:count]} #{role}" }.join(", ")
+            trigger.run = { path: File.join(base, "scripts/assemble-cluster.sh") }
+          end
+        end
+      end
+    end
+  end
+end

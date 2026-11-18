@@ -216,7 +216,8 @@ using the `debian/` packaging that ships with them. Changes are limited to
 build fixes and to fixes that make the packages install and run on newer
 distributions. They are kept in [patches/](patches/) and end up in the
 `.diff.gz` of the source package, together with the changelog entry. Building
-and publishing are described in [BUILD.md](BUILD.md).
+and publishing are described in [BUILD.md](BUILD.md). To try the packages in a
+throwaway cluster, see the Vagrant test clusters in [vagrant/](vagrant/README.md).
 
 ## License
 

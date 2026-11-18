@@ -1,0 +1,7 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Ceph Tentacle 20.2 on Debian 13 trixie, see ../../README.md.
+load File.expand_path("../../Vagrantfile.common", __dir__)
+ceph_cluster(series: "tentacle/20.2", dist: "trixie", dir: __dir__)

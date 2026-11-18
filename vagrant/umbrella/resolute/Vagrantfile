@@ -1,0 +1,7 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Ceph Umbrella 21.2 on Ubuntu 26.04 resolute, see ../../README.md.
+load File.expand_path("../../Vagrantfile.common", __dir__)
+ceph_cluster(series: "umbrella/21.2", dist: "resolute", dir: __dir__)

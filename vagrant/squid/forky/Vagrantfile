@@ -1,0 +1,7 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Ceph Squid 19.2 on Debian 14 forky, see ../../README.md.
+load File.expand_path("../../Vagrantfile.common", __dir__)
+ceph_cluster(series: "squid/19.2", dist: "forky", dir: __dir__)

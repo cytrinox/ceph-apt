@@ -3,3 +3,4 @@
 /work/
 /ccache/
 *.asc
+.vagrant/
