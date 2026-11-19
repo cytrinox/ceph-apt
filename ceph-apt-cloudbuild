@@ -327,6 +327,23 @@ class HCloud:
                     raise Error(f"Hetzner API {method} {path}: {e.reason}") from None
             time.sleep(5)
 
+    def delete(self, path, minutes=30):
+        """DELETE that keeps retrying for <minutes> (e.g. while the local network
+        is down), so that a server is not left behind; "not found" counts as
+        deleted."""
+        deadline = time.monotonic() + minutes * 60
+        while True:
+            try:
+                self.request("DELETE", path)
+                return
+            except Error as e:
+                if "not_found" in str(e):
+                    return
+                if time.monotonic() > deadline:
+                    raise
+                print(f"WARNING: {e}, retrying in {POLL_SECONDS}s", file=sys.stderr, flush=True)
+                time.sleep(POLL_SECONDS)
+
     def list(self, kind):
         selector = urllib.parse.quote(LABEL_SELECTOR)
         return self.request("GET", f"/{kind}?label_selector={selector}&per_page=50")[kind]
@@ -384,13 +401,22 @@ def follow_build(remote, log_path, max_hours):
                 state = remote.run(state_cmd, timeout=120).stdout.decode().strip()
                 chunk = remote.run(f"tail -c +{offset + 1} /root/build.log 2>/dev/null",
                                    check=False, timeout=600).stdout
-                ssh_failures = 0
             except (Error, subprocess.TimeoutExpired) as e:
+                # The build runs on the server on its own and uploads its
+                # packages itself, so keep waiting for the connection to come
+                # back, up to the deadline.
                 ssh_failures += 1
-                if ssh_failures >= 20:
+                if ssh_failures == 20:
+                    print(f"WARNING: no SSH connection to the server for {20 * POLL_SECONDS // 60} "
+                          f"minutes ({str(e).splitlines()[0]}), still waiting for the build",
+                          flush=True)
+                if time.monotonic() > deadline:
                     raise Error(f"lost the connection to the server: {e}")
                 time.sleep(POLL_SECONDS)
                 continue
+            if ssh_failures >= 20:
+                print("==> SSH connection to the server is back", flush=True)
+            ssh_failures = 0
 
             out.write(chunk)
             out.flush()
@@ -535,19 +561,21 @@ def cmd_build(args, build_opts):
         keep = args.keep or (not ok and args.keep_on_failure)
         if server_id and keep:
             log(f"Keeping server {name}, connect with: ssh -i {key} root@{ip}")
-            log("Delete it with: ./ceph-apt-cloudbuild cleanup")
+            log(f"Delete it with: ./ceph-apt-cloudbuild cleanup {name}")
         else:
             try:
                 if server_id:
                     log(f"Deleting server {name}")
-                    hc.request("DELETE", f"/servers/{server_id}")
+                    hc.delete(f"/servers/{server_id}")
                 if ssh_key_id:
-                    hc.request("DELETE", f"/ssh_keys/{ssh_key_id}")
+                    hc.delete(f"/ssh_keys/{ssh_key_id}")
                 for f in (key, key.with_suffix(".pub"), known_hosts):
                     f.unlink(missing_ok=True)
             except Error as e:
-                print(f"ERROR: {e}\nThe server may still exist, run: ./ceph-apt-cloudbuild cleanup",
-                      file=sys.stderr, flush=True)
+                # The SSH key stays, to reach the server if it still runs.
+                print(f"ERROR: {e}\nThe server {name} (id {server_id}, {ip}) may still exist and "
+                      f"cost money.\nDelete it with: ./ceph-apt-cloudbuild cleanup {name}\n"
+                      f"Reach it with: ssh -i {key} root@{ip}", file=sys.stderr, flush=True)
                 ok = False
 
     log(f"{'Success' if ok else 'FAILED'}, full log: {log_path}")
@@ -557,16 +585,23 @@ def cmd_build(args, build_opts):
 def cmd_cleanup(args, _):
     hc = HCloud(require_env("CEPH_APT_HCLOUD_TOKEN"))
     servers, keys = hc.list("servers"), hc.list("ssh_keys")
+    if args.names:
+        unknown = set(args.names) - {s["name"] for s in servers} - {k["name"] for k in keys}
+        if unknown:
+            raise Error(f"no server or SSH key of this tool named {', '.join(sorted(unknown))}")
+        servers = [s for s in servers if s["name"] in args.names]
+        keys = [k for k in keys if k["name"] in args.names]
     if not servers and not keys:
         log("Nothing to clean up")
     for s in servers:
         log(f"Deleting server {s['name']} ({s['server_type']['name']}, {s['status']})")
-        hc.request("DELETE", f"/servers/{s['id']}")
+        hc.delete(f"/servers/{s['id']}")
     for k in keys:
         log(f"Deleting SSH key {k['name']}")
-        hc.request("DELETE", f"/ssh_keys/{k['id']}")
-    for d in STATE_DIR.glob("*/id_ed25519*"):
-        d.unlink()
+        hc.delete(f"/ssh_keys/{k['id']}")
+    for name in args.names or [d.name for d in STATE_DIR.glob("*") if d.is_dir()]:
+        for f in (STATE_DIR / name).glob("id_ed25519*"):
+            f.unlink()
     return 0
 
 
@@ -731,10 +766,13 @@ def main(argv):
 
     c = sub.add_parser(
         "cleanup", formatter_class=fmt,
-        help="delete all servers and SSH keys created by this tool",
-        description="Delete all servers and SSH keys labelled managed-by=ceph-apt-cloudbuild,\n"
+        help="delete servers and SSH keys created by this tool",
+        description="Delete the servers and SSH keys labelled managed-by=ceph-apt-cloudbuild,\n"
                     "e.g. a server kept with --keep-on-failure or left behind when this\n"
-                    "script was killed. Needs CEPH_APT_HCLOUD_TOKEN.")
+                    "script was killed. Without names, all of them, including servers of\n"
+                    "builds that are still running. Needs CEPH_APT_HCLOUD_TOKEN.")
+    c.add_argument("names", nargs="*", metavar="name",
+                   help="delete only these servers and SSH keys, e.g. ceph-apt-19-2-6-cax41-20261119-120000")
     c.set_defaults(func=cmd_cleanup)
 
     args = parser.parse_args(argv)

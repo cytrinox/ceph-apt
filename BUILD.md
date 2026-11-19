@@ -320,7 +320,8 @@ export CEPH_APT_DEBFULLNAME="Your Name" CEPH_APT_DEBEMAIL=you@example.org  # opt
 
 ./ceph-apt-cloudbuild build cax41 19.2.6 bookworm trixie
 ./ceph-apt-cloudbuild build ccx43 19.2.6 trixie --location nbg1 -- --rev 2
-./ceph-apt-cloudbuild cleanup     # delete servers and keys this tool left behind
+./ceph-apt-cloudbuild cleanup     # delete all servers and keys of this tool
+./ceph-apt-cloudbuild cleanup ceph-apt-19-2-6-cax41-20261119-120000   # only this one
 ```
 
 - Options after `--` go to `./ceph-apt build`.
@@ -329,13 +330,19 @@ export CEPH_APT_DEBFULLNAME="Your Name" CEPH_APT_DEBEMAIL=you@example.org  # opt
 - `--local-patches` uses the `patches/` directory of your checkout instead of
   the cloned one, to test new patches before pushing them.
 - `--keep-on-failure` keeps a failed server for inspection and prints the SSH
-  command. Delete it afterwards with `cleanup`.
+  command. Delete it afterwards with `cleanup <server name>`.
 - `--max-hours` (default 12) is the limit after which the server is deleted
   regardless.
 - The full build log is kept in `~/.cache/ceph-apt-cloudbuild/<server name>/`.
   The terminal only shows the steps and the compile progress.
-- If the script itself dies (e.g. your machine loses power), the server keeps
-  running and costs money. Run `cleanup` in that case.
+- The build runs on the server on its own and uploads its packages to S3
+  itself. If the SSH connection breaks (e.g. your network is down), the script
+  keeps waiting for the build up to `--max-hours` and carries on when the
+  connection is back. Deleting the server is retried for 30 minutes.
+- If the script itself dies (e.g. your machine loses power), or the server
+  can't be deleted, it keeps running and costs money. The script then prints
+  its name; delete it with `cleanup <server name>`. `cleanup` without names
+  deletes all servers of the tool, also those of builds still running.
 
 `CEPH_APT_S3_URL` is `https://<endpoint>/<bucket>[/<prefix>]` for any
 S3-compatible storage, or `s3://<bucket>[/<prefix>]` for AWS. For Hetzner
