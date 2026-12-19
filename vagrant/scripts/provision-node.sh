@@ -9,13 +9,16 @@
 #   3. base packages (chrony, lvm2, python3, ...)
 #   4. the ceph-apt repository of the series, with the signing key checked
 #      against its fingerprint, the repository pin and, if CEPH_VERSION is
-#      set, a pin to that point release (as in the main README)
+#      set, a pin to that point release (as in the main README); with
+#      CEPH_APT_TEST_REPO also an unsigned repository with unpublished packages
 #
 # Configuration (env vars, set by Vagrantfile.common):
 #   CEPH_HOSTS       "ip name" entries, separated by commas
 #   CEPH_DIST        distribution codename the VM should run
 #   CEPH_APT_SERIES  repository path, e.g. squid/19.2
 #   CEPH_VERSION     point release to pin, e.g. 19.2.3 (empty: the newest)
+#   CEPH_APT_TEST_REPO  URL of a flat repository to test packages from before
+#                    publishing them (empty: none)
 #   SSH_PUB_KEY      public key for root's authorized_keys (empty: none)
 set -euo pipefail
 
@@ -102,6 +105,21 @@ Suites: $CEPH_DIST
 Components: main
 Signed-By: /usr/share/keyrings/ceph-apt.asc
 EOF
+
+# Packages that are not published yet, e.g. from ceph-apt-cloudbuild's
+# incoming/. Its Release file has the origin ceph-apt, so the pin below
+# applies to it as well.
+if [ -n "${CEPH_APT_TEST_REPO:-}" ]; then
+    log "adding the unsigned test repository $CEPH_APT_TEST_REPO"
+    cat > /etc/apt/sources.list.d/ceph-apt-test.sources <<EOF
+Types: deb
+URIs: $CEPH_APT_TEST_REPO
+Suites: ./
+Trusted: yes
+EOF
+else
+    rm -f /etc/apt/sources.list.d/ceph-apt-test.sources
+fi
 
 # Prefer these packages over the distribution's own Ceph packages.
 cat > /etc/apt/preferences.d/ceph-apt.pref <<EOF

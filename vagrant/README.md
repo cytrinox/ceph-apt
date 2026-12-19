@@ -92,6 +92,7 @@ defaults.
 | `SVC_MEMORY` | 2048 | RAM per service node in MiB |
 | `NODE_CPUS` | 2 | CPUs per VM |
 | `CEPH_VERSION` | newest | point release to install, e.g. `19.2.3`; must belong to the series |
+| `TEST_REPO` | none | URL of an unsigned repository with packages that are not published yet, see [Unpublished packages](#unpublished-packages) |
 | `CEPH_ASSEMBLE` | 1 | `0` only prepares the VMs and adds the repository, without installing Ceph |
 | `OSD_DMCRYPT` | false | `true` encrypts the OSDs with dm-crypt |
 | `SSH_PUB_KEY` | none | public key to add to root's `authorized_keys` |
@@ -132,6 +133,32 @@ the examples use `ceph-fuse`.
 The variables can also be set later: `vagrant up` with the new values adds
 missing service nodes, the filesystem and the MDS daemons to the running
 cluster, and saves the new layout.
+
+## Unpublished packages
+
+To try packages before they are published, e.g. the ones that
+`ceph-apt-cloudbuild` uploaded to `incoming/`, put them into a flat apt
+repository, serve it over HTTP from the host and point `TEST_REPO` at it.
+The VMs add it next to the ceph-apt repository, without a signature check.
+Its `Release` file needs the origin `ceph-apt`, so that the repository pin
+applies to it:
+
+```sh
+cd /path/to/debs     # the packages of one distribution: amd64 and all
+apt-ftparchive packages . > Packages
+apt-ftparchive -o APT::FTPArchive::Release::Origin=ceph-apt release . > ../Release && mv ../Release .
+python3 -m http.server --bind 192.168.122.1 8000 &
+
+cd vagrant/tentacle/trixie
+TEST_REPO=http://192.168.122.1:8000/ CEPH_VERSION=20.2.6 vagrant up
+```
+
+The VMs reach the host on any of its addresses, here the one in libvirt's
+`default` network. Pin the new version with `CEPH_VERSION`, so that the
+cluster fails to provision if the packages don't come from the test
+repository. `install-test.sh incoming --keep` of the
+[build-release skill](../.claude/skills/build-release/SKILL.md) builds such a
+repository from `incoming/`.
 
 ## Networks
 

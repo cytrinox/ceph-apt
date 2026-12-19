@@ -30,6 +30,7 @@ require "json"
 CEPH_APT_LAYOUT_KEYS = %w[
   NUM_MON_NODES NUM_OSD_NODES NUM_SVC_NODES NUM_OSD_DISKS OSD_DISK_SIZE OSD_DMCRYPT
   MON_MEMORY OSD_MEMORY SVC_MEMORY NODE_CPUS SVC_CEPHFS SVC_MDS_COUNT SVC_MDS_ACTIVE CEPH_VERSION
+  TEST_REPO
 ].freeze unless defined?(CEPH_APT_LAYOUT_KEYS)
 
 # ceph_apt_setting <name> <default>: the environment variable, else the saved
@@ -109,6 +110,11 @@ def ceph_cluster(series:, dist:, dir:)
   ceph_version = ceph_apt_setting("CEPH_VERSION", "")
   unless ceph_version.empty? || ceph_version.match?(/\A#{Regexp.escape(series_version)}\.\d+\z/)
     abort "ceph-apt: CEPH_VERSION=#{ceph_version} is not a #{series} point release (e.g. #{series_version}.0)"
+  end
+  # An unsigned flat repository with packages that are not published yet.
+  test_repo = ceph_apt_setting("TEST_REPO", "")
+  unless test_repo.empty? || test_repo.match?(%r{\Ahttps?://\S+\z})
+    abort "ceph-apt: TEST_REPO=#{test_repo} is not an http:// or https:// URL"
   end
 
   # One /24 per cluster, so that several of them can run at the same time:
@@ -195,6 +201,7 @@ def ceph_cluster(series:, dist:, dir:)
             "CEPH_DIST" => dist,
             "CEPH_APT_SERIES" => series,
             "CEPH_VERSION" => ceph_version,
+            "CEPH_APT_TEST_REPO" => test_repo,
             "SSH_PUB_KEY" => ENV.fetch("SSH_PUB_KEY", ""),
           }
 
