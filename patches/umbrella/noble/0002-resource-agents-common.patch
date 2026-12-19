@@ -1,0 +1,19 @@
+Description: Depend on resource-agents-common on Ubuntu 24.04 and later
+ Ubuntu 24.04 split resource-agents into resource-agents-common, -base and
+ -extra, without a transitional package, so ceph-resource-agents could not
+ be installed ("Depends: resource-agents but it is not installable"). The
+ rbd resource agent only sources ocf-shellfuncs, which is in
+ resource-agents-common, the package that Ubuntu's own ceph-resource-agents
+ depends on.
+---
+--- a/debian/control
++++ b/debian/control
+@@ -1158,7 +1158,7 @@
+ Recommends: pacemaker,
+ Priority: extra
+ Depends: ceph (= ${binary:Version}),
+-         resource-agents,
++         resource-agents-common,
+          ${misc:Depends},
+ Description: OCF-compliant resource agents for Ceph
+  Ceph is a massively scalable, open-source, distributed
