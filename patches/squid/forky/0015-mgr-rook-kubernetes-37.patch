@@ -1,0 +1,27 @@
+Description: Let the rook mgr module load with python3-kubernetes 37
+ The rook module works around kubernetes-client/python#895 (names=None in
+ V1ContainerImage raised a ValueError) by replacing the setter of the
+ "names" property. The models of python3-kubernetes 37 in Debian forky
+ are pydantic models without that class attribute, so the module failed
+ to import with "AttributeError: names" and could not run. These models
+ accept names=None, so apply the workaround to the older models only.
+---
+--- a/src/pybind/mgr/rook/module.py
++++ b/src/pybind/mgr/rook/module.py
+@@ -24,10 +24,13 @@
+     kubernetes_imported = True
+ 
+     # https://github.com/kubernetes-client/python/issues/895
++    # Only the older models need this: the pydantic models of kubernetes 37
++    # and later have no class attribute "names", and accept names=None.
+     from kubernetes.client.models.v1_container_image import V1ContainerImage
+-    def names(self: Any, names: Any) -> None:
+-        self._names = names
+-    V1ContainerImage.names = V1ContainerImage.names.setter(names)
++    if isinstance(getattr(V1ContainerImage, 'names', None), property):
++        def names(self: Any, names: Any) -> None:
++            self._names = names
++        V1ContainerImage.names = V1ContainerImage.names.setter(names)
+ 
+ except ImportError:
+     kubernetes_imported = False
