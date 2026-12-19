@@ -58,6 +58,35 @@ def ceph_apt_bool(name, default)
   abort "ceph-apt: #{name}=#{value} is not a boolean (true or false)"
 end
 
+# ceph_apt_delete_disks <machine> <domain> <count>: deletes the extra disks of
+# a destroyed domain from its storage pool. vagrant-libvirt 0.12 is meant to
+# do that itself, but with rexml >= 3.4 REXML::XPath only searches the first
+# node of a nodeset, so it never finds the disks behind the root disk and
+# leaves them in the pool. The disks have the names vagrant-libvirt gives
+# them: <domain>-vdb.qcow2, <domain>-vdc.qcow2, ... Nothing is deleted while
+# the domain still exists.
+def ceph_apt_delete_disks(machine, domain, count)
+  require "libvirt"
+  client = machine.provider.driver.connection.client
+  begin
+    client.lookup_domain_by_name(domain)
+    return
+  rescue Libvirt::RetrieveError
+    # The domain is gone: delete its disks.
+  end
+  pool = client.lookup_storage_pool_by_name(machine.provider_config.storage_pool_name)
+  pool.refresh
+  count.times do |i|
+    name = "#{domain}-vd#{('b'.ord + i).chr}.qcow2"
+    begin
+      pool.lookup_volume_by_name(name).delete
+      machine.ui.info("ceph-apt: deleted the disk #{name}")
+    rescue Libvirt::RetrieveError
+      # Already deleted, e.g. by a fixed vagrant-libvirt.
+    end
+  end
+end
+
 def ceph_cluster(series:, dist:, dir:)
   series_index = CEPH_APT_SERIES.index(series) or
     abort "ceph-apt: unknown series #{series}, expected one of #{CEPH_APT_SERIES.join(', ')}"
@@ -196,6 +225,13 @@ def ceph_cluster(series:, dist:, dir:)
         node.vm.provider :libvirt do |lv|
           lv.memory = roles[role][:memory]
           roles[role][:disks].times { lv.storage :file, size: "#{disk_size}G" }
+        end
+        if roles[role][:disks] > 0
+          node.trigger.after :destroy do |trigger|
+            trigger.ruby do |_env, machine|
+              ceph_apt_delete_disks(machine, "#{series_name}-#{dist}-#{name}", roles[role][:disks])
+            end
+          end
         end
 
         node.vm.provision "shell", name: "ceph-apt: prepare the node",

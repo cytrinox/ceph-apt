@@ -48,6 +48,10 @@ vagrant ssh mon1 -c 'sudo ceph -s'
 vagrant destroy -f
 ```
 
+`vagrant destroy` also deletes the OSD disks from the storage pool:
+vagrant-libvirt 0.12 leaves them behind with rexml 3.4 and later, so the
+Vagrantfiles delete them themselves.
+
 Other layouts, e.g. two mons, six OSD nodes and a service node:
 
 ```sh
