@@ -93,6 +93,7 @@ defaults.
 | `NODE_CPUS` | 2 | CPUs per VM |
 | `CEPH_VERSION` | newest | point release to install, e.g. `19.2.3`; must belong to the series |
 | `TEST_REPO` | none | URL of an unsigned repository with packages that are not published yet, see [Unpublished packages](#unpublished-packages) |
+| `STORAGE_POOL` | libvirt's `default` | libvirt storage pool for the box image and the VM disks, e.g. one on a disk with more space |
 | `CEPH_ASSEMBLE` | 1 | `0` only prepares the VMs and adds the repository, without installing Ceph |
 | `OSD_DMCRYPT` | false | `true` encrypts the OSDs with dm-crypt |
 | `SSH_PUB_KEY` | none | public key to add to root's `authorized_keys` |

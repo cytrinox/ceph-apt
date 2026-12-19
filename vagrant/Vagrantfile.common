@@ -30,7 +30,7 @@ require "json"
 CEPH_APT_LAYOUT_KEYS = %w[
   NUM_MON_NODES NUM_OSD_NODES NUM_SVC_NODES NUM_OSD_DISKS OSD_DISK_SIZE OSD_DMCRYPT
   MON_MEMORY OSD_MEMORY SVC_MEMORY NODE_CPUS SVC_CEPHFS SVC_MDS_COUNT SVC_MDS_ACTIVE CEPH_VERSION
-  TEST_REPO
+  TEST_REPO STORAGE_POOL
 ].freeze unless defined?(CEPH_APT_LAYOUT_KEYS)
 
 # ceph_apt_setting <name> <default>: the environment variable, else the saved
@@ -116,6 +116,9 @@ def ceph_cluster(series:, dist:, dir:)
   unless test_repo.empty? || test_repo.match?(%r{\Ahttps?://\S+\z})
     abort "ceph-apt: TEST_REPO=#{test_repo} is not an http:// or https:// URL"
   end
+  # The libvirt storage pool for the box image and the VM disks (empty:
+  # libvirt's default pool).
+  storage_pool = ceph_apt_setting("STORAGE_POOL", "")
 
   # One /24 per cluster, so that several of them can run at the same time:
   # 192.168.160-165 for squid, 170-175 for tentacle, 180-185 for umbrella.
@@ -181,6 +184,7 @@ def ceph_cluster(series:, dist:, dir:)
       # domains named trixie_mon1, ...
       lv.default_prefix = "#{series_name}-#{dist}-"
       lv.cpus = cpus
+      lv.storage_pool_name = storage_pool unless storage_pool.empty?
     end
 
     machines.each_with_index do |(name, role, ip), i|
