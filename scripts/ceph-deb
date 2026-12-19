@@ -31,6 +31,8 @@ CEPH_DOWNLOAD_URL=${CEPH_DOWNLOAD_URL:-https://download.ceph.com/tarballs}
 
 # shellcheck source-path=SCRIPTDIR source=lib/releases.sh
 . "$LIBDIR/releases.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/patches.sh
+. "$LIBDIR/patches.sh"
 
 log()  { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
@@ -145,34 +147,6 @@ set_cmake_policy_minimum() {
 # zstd still use; CMake 3.x ignores this. Added by ceph-apt.
 export CMAKE_POLICY_VERSION_MINIMUM ?= 3.5
 }m' "$rules"
-}
-
-# The optional "Ceph-Version:" line in a patch header (before the first "---").
-patch_version_spec() {
-    awk '/^---/ { exit } sub(/^Ceph-Version:[ \t]*/, "") { print; exit }' "$1"
-}
-
-# version_matches <version> <spec> <patch>: every comma-separated condition
-# of <spec> (e.g. ">= 20.2.0, < 20.2.5" or "= 20.2.3") holds for <version>.
-version_matches() {
-    local version=$1 spec=$2 patch=$3 cond op ver
-    local IFS=,
-    for cond in $spec; do
-        cond=${cond//[[:space:]]/}
-        [ -n "$cond" ] || continue
-        op=${cond%%[0-9]*}
-        ver=${cond#"$op"}
-        case "$op" in
-            '<') op=lt ;;
-            '<=') op=le ;;
-            '='|'==') op=eq ;;
-            '>=') op=ge ;;
-            '>') op=gt ;;
-            *) die "invalid Ceph-Version condition '$cond' in $patch" ;;
-        esac
-        [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "invalid Ceph-Version condition '$cond' in $patch"
-        dpkg --compare-versions "$version" "$op" "$ver" || return 1
-    done
 }
 
 apply_patches() {
