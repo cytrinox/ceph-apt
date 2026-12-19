@@ -348,7 +348,9 @@ export CEPH_APT_DEBFULLNAME="Your Name" CEPH_APT_DEBEMAIL=you@example.org  # opt
 S3-compatible storage, or `s3://<bucket>[/<prefix>]` for AWS. For Hetzner
 Object Storage the region is derived from the endpoint; otherwise set
 `CEPH_APT_S3_REGION` if needed. Uploads use rclone's `--immutable`, so a package
-that already exists with different content is not overwritten.
+that already exists with different content is not overwritten. Files are
+compared by checksum, not modification time, so the identical `.orig.tar.gz`
+that a `--rev` rebuild uploads again is skipped instead of failing the upload.
 
 The cloud build only produces packages. To publish them, move them into
 `REPO_DIR` on the host that holds the signing key and publish from there:

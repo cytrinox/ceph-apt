@@ -111,7 +111,7 @@ done
 debs=$(find "$REPO" -name '*.deb' | wc -l)
 if [ "$debs" -gt 0 ]; then
     log "Uploading $debs packages and the build logs to $S3_DISPLAY"
-    rclone --config "" copy --immutable --stats-one-line -v "$REPO" "$S3_TARGET"
+    rclone --config "" copy --immutable --checksum --stats-one-line -v "$REPO" "$S3_TARGET"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then
