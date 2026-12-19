@@ -6,10 +6,10 @@
 # cannot run, and a last line "RESULT ok" or "RESULT FAIL: <reason>".
 #
 #   container-test.sh repo --expect <deb version> [--no-cluster]
-#       Installs the Ceph packages for real from the flat repository mounted
-#       at /repo and checks the versions, that the daemons and tools start,
-#       and the Python bindings. Unless --no-cluster: starts a mon and a mgr
-#       on localhost and reports the mgr modules that cannot run.
+#       Installs every package of the flat repository mounted at /repo for
+#       real, except ceph-test, and checks the versions, that the daemons and
+#       tools start, and the Python bindings. Unless --no-cluster: starts a
+#       mon and a mgr on localhost and reports the mgr modules that cannot run.
 #
 #   container-test.sh published --series <release/series>
 #       Checks with "apt-get install -s" that every point release in the
@@ -50,6 +50,7 @@ PIN='Package: *
 Pin: release o=ceph-apt
 Pin-Priority: 1001'
 VERSION_PIN_PACKAGES='/^(ceph|libcephfs|librados|librbd|librgw|libsqlite3-mod-ceph|python3-(ceph|rados|rbd|rgw)|rados|rbd-)/'
+# What the published test installs; the repo test installs everything.
 PACKAGES=(ceph ceph-common ceph-mds ceph-fuse radosgw ceph-volume ceph-mgr-dashboard cephadm python3-rgw)
 
 # apt_problems <log>: the reasons apt gives for a failed installation.
@@ -60,7 +61,7 @@ apt_problems() {
 
 # ---- repo: install from /repo and run it ---------------------------------------
 test_repo() {
-    local upstream=${expect%%-*} wrong b out
+    local upstream=${expect%%-*} wrong b out pkgs
     [ -n "$expect" ] || fail "--expect is missing"
     cat > /etc/apt/sources.list.d/ceph-apt-test.sources <<EOF
 Types: deb
@@ -71,8 +72,12 @@ EOF
     echo "$PIN" > /etc/apt/preferences.d/ceph-apt.pref
     "${APT[@]}" update > /tmp/update.log 2>&1 || fail "apt-get update with /repo: $(tail -2 /tmp/update.log | tr '\n' ' ')"
 
-    step "installing ${PACKAGES[*]}"
-    "${APT[@]}" install "${PACKAGES[@]}" > /tmp/install.log 2>&1 \
+    # ceph-test is left out: it is only for Ceph's own test suites, and big.
+    mapfile -t pkgs < <(awk '/^Package: / { print $2 }' /repo/Packages | grep -vx ceph-test | sort -u)
+    [ ${#pkgs[@]} -gt 0 ] || fail "no packages in /repo"
+    step "installing all ${#pkgs[@]} packages of /repo except ceph-test"
+    echo "${pkgs[*]}"
+    "${APT[@]}" install "${pkgs[@]}" > /tmp/install.log 2>&1 \
         || fail "apt-get install: $(apt_problems /tmp/install.log)"
     echo "$(grep -c '^Setting up ' /tmp/install.log) packages set up"
 
