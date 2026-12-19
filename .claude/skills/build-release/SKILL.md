@@ -118,8 +118,8 @@ by name.
 Only amd64 is tested; arm64 is far too slow under qemu emulation. For arm64,
 step 5 checks that the build is complete and has the same packages as amd64.
 
-1. **Install test.** Run `$S/install-test.sh incoming <v>` in the background. For each distribution it downloads about 170 MB, installs the packages in a container and starts a mon and a mgr there. It must print `ok` for all six distributions.
-2. **`MGR ...` lines** list mgr modules that cannot run. Compare them with the previous point release, e.g. `$S/install-test.sh incoming --from repo <previous version> trixie`. Only new messages are regressions. Known: `influx` everywhere (its optional Python module is not installed), and for Squid on Python 3.13 and later also `cephadm` and `diskprediction_local` (`cryptography` and `numpy` can't load in the mgr's subinterpreters, an upstream limitation).
+1. **Install test.** Run `$S/install-test.sh incoming <v>` in the background. For each distribution it downloads about 170 MB, installs all packages except `ceph-test` in a container and starts a mon and a mgr there. It must print `ok` for all six distributions.
+2. **`MGR ...` lines** list mgr modules that cannot run. Compare them with the previous point release, e.g. `$S/install-test.sh incoming --from repo <previous version> trixie`. Only new messages are regressions. Known: `influx` everywhere (its optional Python module is not installed), `rook` on forky in builds without the patch `mgr-rook-kubernetes-37` ("cannot run: names"), and for Squid on Python 3.13 and later also `cephadm` and `diskprediction_local` (`cryptography` and `numpy` can't load in the mgr's subinterpreters, an upstream limitation).
 3. **A real cluster** for one distribution (trixie, or a distribution whose patches changed). Only stable series have Vagrant directories.
    - Check the free RAM first (`free -g`): the default layout needs about 13.5 GiB, `NUM_OSD_NODES=1` about 6.5 GiB. Other VMs of the user may be running; if there is not enough RAM, ask the user instead of starting the cluster.
    - Look for leftover clusters (`virsh -c qemu:///system list --all`).

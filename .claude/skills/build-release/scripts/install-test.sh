@@ -8,8 +8,9 @@
 #   version from incoming/ (or, with --from repo, from the published
 #   repository), without ceph-test, makes a flat apt repository of it and runs
 #   container-test.sh in a fresh debian:<dist> or ubuntu:<dist> container: a
-#   real installation, version, binary and Python checks, and a mon + mgr that
-#   reports the mgr modules that cannot run (not with --no-cluster).
+#   real installation of all its packages, version, binary and Python checks,
+#   and a mon + mgr that reports the mgr modules that cannot run (not with
+#   --no-cluster).
 #
 #   --keep DIR keeps the flat repositories in DIR/<dist>, e.g. to serve one
 #   to a Vagrant cluster as TEST_REPO; otherwise they are deleted.
@@ -147,6 +148,6 @@ cmd_published() {
 case "$mode" in
     incoming) cmd_incoming ;;
     published) cmd_published ;;
-    -h|--help|"") sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'; [ -n "$mode" ] ;;
+    -h|--help|"") sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; [ -n "$mode" ] ;;
     *) die "unknown mode '$mode', expected incoming or published" ;;
 esac
